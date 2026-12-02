@@ -1,0 +1,54 @@
+name: Build XBPS Repository
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'srcpkgs/**' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/void-linux/void-glibc-full:latest
+      options: --privileged
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          xbps-install -Syu xbps
+          xbps-install -Sy git base-devel
+
+      - name: Clone void-packages and build luciole
+        run: |
+          git clone --depth=1 https://github.com /tmp/void-packages
+          cp -r srcpkgs/* /tmp/void-packages/srcpkgs/
+          cd /tmp/void-packages
+          ./xbps-src binary-bootstrap
+          ./xbps-src pkg luciole
+
+      - name: Index and sign repository
+        env:
+          XBPS_SIGN_KEY: ${{ secrets.XBPS_SIGN_KEY }}
+        run: |
+          mkdir -p /tmp/repo
+          cp /tmp/void-packages/hostdir/binpkgs/*.xbps /tmp/repo/
+          echo "$XBPS_SIGN_KEY" > /tmp/privkey.pem
+          chmod 600 /tmp/privkey.pem
+          xbps-rindex -a /tmp/repo/*.xbps
+          xbps-rindex --sign --signedby "Your Name" --privkey /tmp/privkey.pem /tmp/repo
+          xbps-rindex --sign-pkg --privkey /tmp/privkey.pem /tmp/repo/*.xbps
+          rm -f /tmp/privkey.pem
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: /tmp/repo
+          keep_files: false
